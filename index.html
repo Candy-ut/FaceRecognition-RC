@@ -4,9 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>指定人脸识别音乐触发</title>
+    <title>指定人物人脸识别系统</title>
 
-    <!-- 引入 face-api.js -->
     <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
 
     <style>
@@ -111,20 +110,11 @@
             font-size: 13px;
             line-height: 1.6;
         }
-
-        .success {
-            color: #16843c;
-            font-weight: bold;
-        }
-
-        .warning {
-            color: #d17b00;
-            font-weight: bold;
-        }
     </style>
 </head>
 
 <body>
+
 <div class="container">
 
     <h2>指定人物人脸识别系统</h2>
@@ -132,13 +122,10 @@
     <div class="section">
         <h3>第一步：上传目标人物照片</h3>
 
-        <input
-            type="file"
-            id="imageInput"
-            accept="image/*"
-        >
+        <input type="file" id="imageInput" accept="image/*">
 
         <br>
+
         <img id="preview" style="display:none;" alt="目标人物照片">
 
         <p class="hint">
@@ -160,19 +147,13 @@
 
         <p class="hint">
             建议选择名称中带有 Back、Rear 或后置字样的摄像头。
-            部分手机会显示多个后置摄像头。
         </p>
     </div>
 
     <div class="section">
         <h3>第三步：开始识别</h3>
 
-        <video
-            id="video"
-            autoplay
-            muted
-            playsinline
-        ></video>
+        <video id="video" autoplay muted playsinline></video>
 
         <button id="startBtn" disabled>
             开始识别
@@ -195,765 +176,785 @@
         id="music"
         src="./audio/notice.mp3"
         loop
-        preload="auto"
-    ></audio>
+        preload="auto">
+    </audio>
 
 </div>
 
+
 <script>
-    // ==============================
-    // 1. 获取页面元素
-    // ==============================
 
-    const imageInput = document.getElementById("imageInput");
-    const preview = document.getElementById("preview");
-    const video = document.getElementById("video");
+// =====================================
+// 1. 页面元素
+// =====================================
 
-    const cameraSelect = document.getElementById("cameraSelect");
-    const cameraListBtn = document.getElementById("cameraListBtn");
+const imageInput = document.getElementById("imageInput");
+const preview = document.getElementById("preview");
+const video = document.getElementById("video");
 
-    const startBtn = document.getElementById("startBtn");
-    const stopBtn = document.getElementById("stopBtn");
+const cameraSelect = document.getElementById("cameraSelect");
+const cameraListBtn = document.getElementById("cameraListBtn");
 
-    const statusBox = document.getElementById("status");
-    const distanceInfo = document.getElementById("distanceInfo");
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
 
-    const music = document.getElementById("music");
+const statusBox = document.getElementById("status");
+const distanceInfo = document.getElementById("distanceInfo");
 
-
-    // ==============================
-    // 2. 全局变量
-    // ==============================
-
-    const MODEL_URL = "./models";
-
-    // 人脸距离阈值
-    const MATCH_THRESHOLD = 0.40;
-
-    // 连续识别成功或失败的次数
-    const REQUIRED_MATCH_COUNT = 3;
-    const REQUIRED_MISS_COUNT = 3;
-
-    // 两次检测之间的间隔
-    const CHECK_INTERVAL = 700;
-
-    let targetDescriptor = null;
-
-    let cameraStream = null;
-
-    let isRunning = false;
-
-    let isChecking = false;
-
-    let timer = null;
-
-    let matchCount = 0;
-    let missCount = 0;
-
-    let musicPlaying = false;
-
-    let modelsLoaded = false;
-
-    let cameraDevices = [];
+const music = document.getElementById("music");
 
 
-    // ==============================
-    // 3. 状态显示
-    // ==============================
+// =====================================
+// 2. 参数设置
+// =====================================
 
-    function showStatus(message, type = "") {
-        statusBox.textContent = message;
+const MODEL_URL = "./models";
 
-        if (type === "success") {
-            statusBox.style.color = "#16843c";
-        } else if (type === "warning") {
-            statusBox.style.color = "#d17b00";
-        } else {
-            statusBox.style.color = "#333";
-        }
+// 人脸距离阈值
+const MATCH_THRESHOLD = 0.40;
+
+// 每次检测间隔
+const CHECK_INTERVAL = 150;
+
+// 离开后停止音乐的等待时间
+const LOST_DELAY = 500;
+
+
+// =====================================
+// 3. 全局变量
+// =====================================
+
+let targetDescriptor = null;
+
+let cameraStream = null;
+
+let cameraDevices = [];
+
+let modelsLoaded = false;
+
+let isRunning = false;
+
+let isChecking = false;
+
+let timer = null;
+
+let musicPlaying = false;
+
+// 最近一次检测到目标人物的时间
+let lastMatchTime = 0;
+
+// 检测序号，用于避免停止后的旧检测结果影响状态
+let recognitionSession = 0;
+
+
+// =====================================
+// 4. 状态显示
+// =====================================
+
+function showStatus(message, type = "") {
+
+    statusBox.textContent = message;
+
+    if (type === "success") {
+        statusBox.style.color = "#16843c";
+    } else if (type === "warning") {
+        statusBox.style.color = "#d17b00";
+    } else {
+        statusBox.style.color = "#333";
     }
+}
 
 
-    // ==============================
-    // 4. 加载人脸识别模型
-    // ==============================
+// =====================================
+// 5. 更新开始按钮
+// =====================================
 
-    async function loadModels() {
-        try {
-            showStatus("正在加载人脸识别模型……");
+function updateStartButton() {
 
-            await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+    startBtn.disabled = !(
+        modelsLoaded &&
+        targetDescriptor &&
+        cameraSelect.value &&
+        !isRunning
+    );
+}
 
-            await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
 
-            await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+// =====================================
+// 6. 加载模型
+// =====================================
 
-            modelsLoaded = true;
+async function loadModels() {
 
-            showStatus("模型加载成功，请上传目标人物照片。", "success");
+    try {
 
-            updateStartButton();
+        showStatus("正在加载人脸识别模型……");
 
-        } catch (error) {
-            console.error("模型加载失败：", error);
+        await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
 
-            showStatus(
-                "模型加载失败，请检查 models 文件夹和网络连接。错误：" +
-                error.message,
-                "warning"
-            );
-        }
-    }
+        await faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL);
 
+        await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
 
-    // ==============================
-    // 5. 上传目标人物照片
-    // ==============================
+        modelsLoaded = true;
 
-    imageInput.addEventListener("change", async function(event) {
+        showStatus("模型加载成功，请上传目标人物照片。", "success");
 
-        const file = event.target.files[0];
+        updateStartButton();
 
-        if (!file) {
-            return;
-        }
+    } catch (error) {
 
-        try {
-            showStatus("正在分析目标人物照片……");
-
-            const imageURL = URL.createObjectURL(file);
-
-            preview.src = imageURL;
-            preview.style.display = "block";
-
-            await preview.decode();
-
-            const detection = await faceapi
-                .detectSingleFace(
-                    preview,
-                    new faceapi.TinyFaceDetectorOptions({
-                        inputSize: 416,
-                        scoreThreshold: 0.4
-                    })
-                )
-                .withFaceLandmarks(true)
-                .withFaceDescriptor();
-
-            if (!detection) {
-                targetDescriptor = null;
-
-                showStatus(
-                    "没有检测到清晰的人脸，请重新上传一张正面照片。",
-                    "warning"
-                );
-
-                updateStartButton();
-                return;
-            }
-
-            targetDescriptor = detection.descriptor;
-
-            showStatus(
-                "目标人物照片录入成功！可以选择摄像头并开始识别。",
-                "success"
-            );
-
-            distanceInfo.textContent =
-                "目标人物特征提取成功。\n等待摄像头识别……";
-
-            updateStartButton();
-
-        } catch (error) {
-            console.error(error);
-
-            targetDescriptor = null;
-
-            showStatus(
-                "照片处理失败：" + error.message,
-                "warning"
-            );
-
-            updateStartButton();
-        }
-    });
-
-
-    // ==============================
-    // 6. 更新开始按钮状态
-    // ==============================
-
-    function updateStartButton() {
-        startBtn.disabled = !(
-            modelsLoaded &&
-            targetDescriptor &&
-            cameraSelect.value
-        );
-    }
-
-
-    // ==============================
-    // 7. 获取摄像头权限并枚举设备
-    // ==============================
-
-    async function getCameraList() {
-
-        try {
-            showStatus("正在获取摄像头权限……");
-
-            // 先获取一次权限，之后才能尽可能完整地读取设备名称
-            const permissionStream =
-                await navigator.mediaDevices.getUserMedia({
-                    video: true,
-                    audio: false
-                });
-
-            // 获取设备列表
-            const devices =
-                await navigator.mediaDevices.enumerateDevices();
-
-            // 释放临时摄像头
-            permissionStream.getTracks().forEach(track => {
-                track.stop();
-            });
-
-            cameraDevices = devices.filter(device => {
-                return device.kind === "videoinput";
-            });
-
-            cameraSelect.innerHTML = "";
-
-            if (cameraDevices.length === 0) {
-                cameraSelect.innerHTML =
-                    '<option value="">没有找到摄像头</option>';
-
-                showStatus("没有检测到可用摄像头。", "warning");
-
-                updateStartButton();
-                return;
-            }
-
-            cameraDevices.forEach((device, index) => {
-
-                const option = document.createElement("option");
-
-                option.value = device.deviceId;
-
-                option.textContent =
-                    device.label || ("摄像头 " + (index + 1));
-
-                cameraSelect.appendChild(option);
-            });
-
-            // 优先选择名称中带有后置摄像头特征的设备
-            const rearIndex = cameraDevices.findIndex(device => {
-
-                const label = (device.label || "").toLowerCase();
-
-                return (
-                    label.includes("back") ||
-                    label.includes("rear") ||
-                    label.includes("environment") ||
-                    label.includes("后置") ||
-                    label.includes("后摄")
-                );
-            });
-
-            if (rearIndex >= 0) {
-                cameraSelect.selectedIndex = rearIndex;
-
-                showStatus(
-                    "摄像头列表获取成功，已优先选择疑似后置摄像头：" +
-                    cameraDevices[rearIndex].label,
-                    "success"
-                );
-
-            } else {
-                cameraSelect.selectedIndex = 0;
-
-                showStatus(
-                    "摄像头列表获取成功，但无法根据设备名称判断前后置，请手动选择。",
-                    "warning"
-                );
-            }
-
-            cameraSelect.disabled = false;
-
-            updateStartButton();
-
-        } catch (error) {
-
-            console.error("获取摄像头失败：", error);
-
-            showStatus(
-                "无法获取摄像头权限，请检查浏览器权限设置。错误：" +
-                error.message,
-                "warning"
-            );
-        }
-    }
-
-
-    cameraListBtn.addEventListener("click", getCameraList);
-
-
-    // ==============================
-    // 8. 启动指定摄像头
-    // ==============================
-
-    async function startCamera() {
-
-        const deviceId = cameraSelect.value;
-
-        if (!deviceId) {
-            throw new Error("请先选择一个摄像头。");
-        }
-
-        // 停止之前的摄像头
-        stopCamera();
-
-        // 根据用户选择的设备 ID 启动摄像头
-        cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: {
-                deviceId: {
-                    exact: deviceId
-                },
-                width: {
-                    ideal: 640
-                },
-                height: {
-                    ideal: 480
-                }
-            },
-            audio: false
-        });
-
-        video.srcObject = cameraStream;
-
-        await video.play();
-
-        // 等待视频尺寸准备好
-        if (video.readyState < 2) {
-            await new Promise(resolve => {
-                video.onloadedmetadata = resolve;
-            });
-        }
-    }
-
-
-    // ==============================
-    // 9. 停止摄像头
-    // ==============================
-
-    function stopCamera() {
-
-        if (cameraStream) {
-
-            cameraStream.getTracks().forEach(track => {
-                track.stop();
-            });
-
-            cameraStream = null;
-        }
-
-        video.srcObject = null;
-    }
-
-
-    // ==============================
-    // 10. 开始人脸识别
-    // ==============================
-
-    startBtn.addEventListener("click", async function() {
-
-        if (!modelsLoaded) {
-            showStatus("模型尚未加载完成。", "warning");
-            return;
-        }
-
-        if (!targetDescriptor) {
-            showStatus("请先上传目标人物照片。", "warning");
-            return;
-        }
-
-        if (!cameraSelect.value) {
-            showStatus("请先选择摄像头。", "warning");
-            return;
-        }
-
-        try {
-
-            startBtn.disabled = true;
-
-            showStatus("正在启动摄像头……");
-
-            // 先解锁音频播放权限
-            music.muted = true;
-
-            try {
-                await music.play();
-                music.pause();
-                music.currentTime = 0;
-            } finally {
-                music.muted = false;
-            }
-
-            await startCamera();
-
-            isRunning = true;
-
-            matchCount = 0;
-            missCount = 0;
-
-            musicPlaying = false;
-
-            stopBtn.disabled = false;
-
-            cameraListBtn.disabled = true;
-            cameraSelect.disabled = true;
-
-            showStatus(
-                "摄像头启动成功，正在识别指定人物……",
-                "success"
-            );
-
-            distanceInfo.textContent = "正在检测画面中的人脸……";
-
-            scheduleNextCheck(0);
-
-        } catch (error) {
-
-            console.error(error);
-
-            stopCamera();
-
-            isRunning = false;
-
-            startBtn.disabled = false;
-            stopBtn.disabled = true;
-
-            cameraListBtn.disabled = false;
-            cameraSelect.disabled = false;
-
-            showStatus(
-                "摄像头启动失败：" + error.message +
-                "。请检查摄像头权限，或重新选择设备。",
-                "warning"
-            );
-        }
-    });
-
-
-    // ==============================
-    // 11. 安排下一次检测
-    // ==============================
-
-    function scheduleNextCheck(delay = CHECK_INTERVAL) {
-
-        if (!isRunning) {
-            return;
-        }
-
-        clearTimeout(timer);
-
-        timer = setTimeout(async () => {
-
-            if (!isRunning) {
-                return;
-            }
-
-            await checkFace();
-
-            scheduleNextCheck(CHECK_INTERVAL);
-
-        }, delay);
-    }
-
-
-    // ==============================
-    // 12. 检测画面中的所有人脸
-    // ==============================
-
-    async function checkFace() {
-
-        if (!isRunning || isChecking) {
-            return;
-        }
-
-        if (
-            !video.videoWidth ||
-            !video.videoHeight
-        ) {
-            return;
-        }
-
-        isChecking = true;
-
-        try {
-
-            const detections = await faceapi
-                .detectAllFaces(
-                    video,
-                    new faceapi.TinyFaceDetectorOptions({
-                        inputSize: 320,
-                        scoreThreshold: 0.6
-                    })
-                )
-                .withFaceLandmarks(true)
-                .withFaceDescriptors();
-
-            let found = false;
-
-            let resultText = "";
-
-            if (detections.length === 0) {
-
-                resultText = "当前画面没有检测到人脸。";
-
-            } else {
-
-                resultText =
-                    "当前检测到 " + detections.length + " 张人脸：\n\n";
-
-                // 逐一比较画面中的每一张脸
-                detections.forEach((detection, index) => {
-
-                    const distance = faceapi.euclideanDistance(
-                        targetDescriptor,
-                        detection.descriptor
-                    );
-
-                    const isMatch = distance < MATCH_THRESHOLD;
-
-                    resultText +=
-                        "第 " + (index + 1) + " 张人脸\n" +
-                        "距离值：" + distance.toFixed(4) + "\n" +
-                        "识别结果：" +
-                        (isMatch ? "匹配目标人物" : "不是目标人物") +
-                        "\n\n";
-
-                    // 只要其中一张脸匹配，就认为目标人物出现
-                    if (isMatch) {
-                        found = true;
-                    }
-                });
-            }
-
-            distanceInfo.textContent = resultText;
-
-            // ==========================
-            // 识别成功
-            // ==========================
-
-            if (found) {
-
-                matchCount++;
-                missCount = 0;
-
-                showStatus(
-                    "检测到目标人物！连续匹配次数：" +
-                    matchCount + "/" + REQUIRED_MATCH_COUNT,
-                    "success"
-                );
-
-                if (
-                    matchCount >= REQUIRED_MATCH_COUNT &&
-                    !musicPlaying
-                ) {
-                    playMusic();
-                }
-
-            }
-
-            // ==========================
-            // 识别失败
-            // ==========================
-
-            else {
-
-                missCount++;
-                matchCount = 0;
-
-                showStatus(
-                    "暂未检测到目标人物。连续未匹配次数：" +
-                    missCount + "/" + REQUIRED_MISS_COUNT
-                );
-
-                if (
-                    missCount >= REQUIRED_MISS_COUNT &&
-                    musicPlaying
-                ) {
-                    stopMusic();
-                }
-            }
-
-        } catch (error) {
-
-            console.error("人脸检测失败：", error);
-
-            showStatus(
-                "识别过程中出现错误：" + error.message,
-                "warning"
-            );
-
-        } finally {
-
-            isChecking = false;
-        }
-    }
-
-
-    // ==============================
-    // 13. 播放音乐
-    // ==============================
-
-    async function playMusic() {
-
-        try {
-
-            await music.play();
-
-            musicPlaying = true;
-
-            showStatus(
-                "识别成功！已确认画面中出现指定人物，正在播放音乐。",
-                "success"
-            );
-
-        } catch (error) {
-
-            console.error("音乐播放失败：", error);
-
-            musicPlaying = false;
-
-            showStatus(
-                "识别成功，但音乐播放失败，请检查 audio/notice.mp3 文件。",
-                "warning"
-            );
-        }
-    }
-
-
-    // ==============================
-    // 14. 停止音乐
-    // ==============================
-
-    function stopMusic() {
-
-        music.pause();
-
-        music.currentTime = 0;
-
-        musicPlaying = false;
+        console.error("模型加载失败：", error);
 
         showStatus(
-            "目标人物已离开画面，音乐停止播放。"
+            "模型加载失败，请检查 models 文件夹和网络连接。错误：" +
+            error.message,
+            "warning"
         );
     }
+}
 
 
-    // ==============================
-    // 15. 停止整个识别程序
-    // ==============================
+// =====================================
+// 7. 上传目标人物照片
+// =====================================
 
-    function stopRecognition() {
+imageInput.addEventListener("change", async function(event) {
 
-        isRunning = false;
+    const file = event.target.files[0];
 
-        clearTimeout(timer);
+    if (!file) {
+        return;
+    }
 
-        stopCamera();
+    try {
 
-        music.pause();
+        showStatus("正在分析目标人物照片……");
 
-        music.currentTime = 0;
+        targetDescriptor = null;
+        updateStartButton();
 
-        musicPlaying = false;
+        const imageURL = URL.createObjectURL(file);
 
-        matchCount = 0;
-        missCount = 0;
+        preview.src = imageURL;
+        preview.style.display = "block";
+
+        await preview.decode();
+
+        const detection = await faceapi
+            .detectSingleFace(
+                preview,
+                new faceapi.TinyFaceDetectorOptions({
+                    inputSize: 416,
+                    scoreThreshold: 0.4
+                })
+            )
+            .withFaceLandmarks(true)
+            .withFaceDescriptor();
+
+        if (!detection) {
+
+            showStatus(
+                "没有检测到清晰的人脸，请重新上传一张正面照片。",
+                "warning"
+            );
+
+            updateStartButton();
+            return;
+        }
+
+        targetDescriptor = detection.descriptor;
+
+        showStatus(
+            "目标人物照片录入成功！可以开始选择摄像头。",
+            "success"
+        );
+
+        distanceInfo.textContent =
+            "目标人物特征提取成功，等待摄像头识别。";
+
+        updateStartButton();
+
+    } catch (error) {
+
+        console.error(error);
+
+        targetDescriptor = null;
+
+        showStatus(
+            "照片处理失败：" + error.message,
+            "warning"
+        );
+
+        updateStartButton();
+    }
+});
+
+
+// =====================================
+// 8. 获取摄像头列表
+// =====================================
+
+async function getCameraList() {
+
+    try {
+
+        showStatus("正在获取摄像头权限……");
+
+        // 先获取权限，以便读取摄像头名称
+        const permissionStream =
+            await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: false
+            });
+
+        const devices =
+            await navigator.mediaDevices.enumerateDevices();
+
+        // 释放临时摄像头
+        permissionStream.getTracks().forEach(track => {
+            track.stop();
+        });
+
+        cameraDevices = devices.filter(device => {
+            return device.kind === "videoinput";
+        });
+
+        cameraSelect.innerHTML = "";
+
+        if (cameraDevices.length === 0) {
+
+            cameraSelect.innerHTML =
+                '<option value="">没有找到摄像头</option>';
+
+            showStatus("没有检测到可用摄像头。", "warning");
+
+            updateStartButton();
+            return;
+        }
+
+        cameraDevices.forEach((device, index) => {
+
+            const option = document.createElement("option");
+
+            option.value = device.deviceId;
+
+            option.textContent =
+                device.label || ("摄像头 " + (index + 1));
+
+            cameraSelect.appendChild(option);
+        });
+
+        // 优先选择后置摄像头
+        const rearIndex = cameraDevices.findIndex(device => {
+
+            const label = (device.label || "").toLowerCase();
+
+            return (
+                label.includes("back") ||
+                label.includes("rear") ||
+                label.includes("environment") ||
+                label.includes("后置") ||
+                label.includes("后摄")
+            );
+        });
+
+        if (rearIndex >= 0) {
+
+            cameraSelect.selectedIndex = rearIndex;
+
+            showStatus(
+                "已优先选择疑似后置摄像头：" +
+                cameraDevices[rearIndex].label,
+                "success"
+            );
+
+        } else {
+
+            cameraSelect.selectedIndex = 0;
+
+            showStatus(
+                "摄像头列表获取成功，请手动选择后置摄像头。",
+                "warning"
+            );
+        }
+
+        cameraSelect.disabled = false;
+
+        updateStartButton();
+
+    } catch (error) {
+
+        console.error(error);
+
+        showStatus(
+            "无法获取摄像头权限，请检查浏览器权限。错误：" +
+            error.message,
+            "warning"
+        );
+    }
+}
+
+cameraListBtn.addEventListener("click", getCameraList);
+
+
+// =====================================
+// 9. 启动摄像头
+// =====================================
+
+async function startCamera() {
+
+    const deviceId = cameraSelect.value;
+
+    if (!deviceId) {
+        throw new Error("请先选择一个摄像头。");
+    }
+
+    stopCamera();
+
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+
+        video: {
+            deviceId: {
+                exact: deviceId
+            },
+            width: {
+                ideal: 640
+            },
+            height: {
+                ideal: 480
+            }
+        },
+
+        audio: false
+    });
+
+    video.srcObject = cameraStream;
+
+    await video.play();
+
+    if (video.readyState < 2) {
+
+        await new Promise(resolve => {
+            video.onloadedmetadata = resolve;
+        });
+    }
+}
+
+
+// =====================================
+// 10. 停止摄像头
+// =====================================
+
+function stopCamera() {
+
+    if (cameraStream) {
+
+        cameraStream.getTracks().forEach(track => {
+            track.stop();
+        });
+
+        cameraStream = null;
+    }
+
+    video.srcObject = null;
+}
+
+
+// =====================================
+// 11. 开始识别
+// =====================================
+
+startBtn.addEventListener("click", async function() {
+
+    if (!modelsLoaded || !targetDescriptor || !cameraSelect.value) {
+        return;
+    }
+
+    try {
+
+        startBtn.disabled = true;
+
+        showStatus("正在启动摄像头……");
+
+        // 预先解锁音频播放权限
+        music.muted = true;
+
+        try {
+            await music.play();
+            music.pause();
+            music.currentTime = 0;
+        } finally {
+            music.muted = false;
+        }
+
+        await startCamera();
+
+        recognitionSession++;
+
+        isRunning = true;
 
         isChecking = false;
 
-        startBtn.disabled = !(
-            modelsLoaded &&
-            targetDescriptor &&
-            cameraSelect.value
-        );
+        lastMatchTime = 0;
+
+        musicPlaying = false;
+
+        stopBtn.disabled = false;
+
+        cameraListBtn.disabled = true;
+        cameraSelect.disabled = true;
+
+        showStatus("摄像头启动成功，正在识别指定人物……", "success");
+
+        distanceInfo.textContent = "正在检测画面中的人脸……";
+
+        scheduleNextCheck(0);
+
+    } catch (error) {
+
+        console.error(error);
+
+        stopCamera();
+
+        isRunning = false;
 
         stopBtn.disabled = true;
 
         cameraListBtn.disabled = false;
         cameraSelect.disabled = false;
 
-        showStatus("识别程序已停止。");
+        updateStartButton();
 
-        distanceInfo.textContent = "等待下一次识别。";
+        showStatus(
+            "摄像头启动失败：" + error.message,
+            "warning"
+        );
+    }
+});
+
+
+// =====================================
+// 12. 安排下一次检测
+// =====================================
+
+function scheduleNextCheck(delay = CHECK_INTERVAL) {
+
+    if (!isRunning) {
+        return;
     }
 
+    clearTimeout(timer);
 
-    stopBtn.addEventListener("click", stopRecognition);
-
-
-    // ==============================
-    // 16. 切换摄像头
-    // ==============================
-
-    cameraSelect.addEventListener("change", async function() {
-
-        updateStartButton();
+    timer = setTimeout(async function() {
 
         if (!isRunning) {
             return;
         }
 
-        try {
+        await checkFace();
 
-            showStatus("正在切换摄像头……");
-
-            clearTimeout(timer);
-
-            await startCamera();
-
-            showStatus(
-                "摄像头切换成功，继续识别。",
-                "success"
-            );
-
-            scheduleNextCheck(0);
-
-        } catch (error) {
-
-            console.error(error);
-
-            stopRecognition();
-
-            showStatus(
-                "切换摄像头失败：" + error.message,
-                "warning"
-            );
+        if (isRunning) {
+            scheduleNextCheck(CHECK_INTERVAL);
         }
-    });
+
+    }, delay);
+}
 
 
-    // ==============================
-    // 17. 页面初始化
-    // ==============================
+// =====================================
+// 13. 人脸检测
+// =====================================
 
-    window.addEventListener("load", function() {
+async function checkFace() {
 
-        if (!navigator.mediaDevices ||
-            !navigator.mediaDevices.getUserMedia) {
+    if (!isRunning || isChecking) {
+        return;
+    }
 
-            showStatus(
-                "当前浏览器不支持摄像头调用，请使用支持 HTTPS 的 Chrome 浏览器。",
-                "warning"
-            );
+    if (!video.videoWidth || !video.videoHeight) {
+        return;
+    }
 
+    isChecking = true;
+
+    const currentSession = recognitionSession;
+
+    try {
+
+        const detections = await faceapi
+            .detectAllFaces(
+                video,
+                new faceapi.TinyFaceDetectorOptions({
+                    inputSize: 320,
+                    scoreThreshold: 0.6
+                })
+            )
+            .withFaceLandmarks(true)
+            .withFaceDescriptors();
+
+        // 如果识别过程中停止或重新启动，则丢弃旧结果
+        if (
+            !isRunning ||
+            currentSession !== recognitionSession
+        ) {
             return;
         }
 
-        loadModels();
-    });
+        let found = false;
+
+        let resultText = "";
+
+        if (detections.length === 0) {
+
+            resultText = "当前画面没有检测到人脸。";
+
+        } else {
+
+            resultText =
+                "当前检测到 " + detections.length + " 张人脸：\n\n";
+
+            detections.forEach((detection, index) => {
+
+                const distance = faceapi.euclideanDistance(
+                    targetDescriptor,
+                    detection.descriptor
+                );
+
+                const isMatch = distance < MATCH_THRESHOLD;
+
+                resultText +=
+                    "第 " + (index + 1) + " 张人脸\n" +
+                    "距离值：" + distance.toFixed(4) + "\n" +
+                    "识别结果：" +
+                    (isMatch ? "匹配目标人物" : "不是目标人物") +
+                    "\n\n";
+
+                if (isMatch) {
+                    found = true;
+                }
+            });
+        }
+
+        distanceInfo.textContent = resultText;
+
+        // =================================
+        // 发现目标人物：立即播放
+        // =================================
+
+        if (found) {
+
+            lastMatchTime = Date.now();
+
+            if (!musicPlaying) {
+                playMusic();
+            }
+
+            showStatus(
+                "已识别到目标人物！正在播放音乐。",
+                "success"
+            );
+
+        }
+
+        // =================================
+        // 未发现目标人物：等待 0.5 秒
+        // =================================
+
+        else {
+
+            const lostTime = Date.now() - lastMatchTime;
+
+            if (
+                musicPlaying &&
+                lastMatchTime > 0 &&
+                lostTime >= LOST_DELAY
+            ) {
+
+                stopMusic();
+
+                showStatus(
+                    "目标人物已离开画面，音乐停止。",
+                    "warning"
+                );
+
+            } else if (musicPlaying) {
+
+                showStatus(
+                    "暂未检测到目标人物，正在等待确认离开……"
+                );
+
+            } else {
+
+                showStatus("暂未检测到目标人物。");
+            }
+        }
+
+    } catch (error) {
+
+        console.error("人脸检测失败：", error);
+
+        showStatus(
+            "识别过程中出现错误：" + error.message,
+            "warning"
+        );
+
+    } finally {
+
+        isChecking = false;
+    }
+}
+
+
+// =====================================
+// 14. 播放音乐
+// =====================================
+
+async function playMusic() {
+
+    if (musicPlaying) {
+        return;
+    }
+
+    try {
+
+        await music.play();
+
+        musicPlaying = true;
+
+        showStatus(
+            "识别成功！正在播放音乐。",
+            "success"
+        );
+
+    } catch (error) {
+
+        console.error("音乐播放失败：", error);
+
+        musicPlaying = false;
+
+        showStatus(
+            "识别成功，但音乐播放失败，请检查 audio/notice.mp3。",
+            "warning"
+        );
+    }
+}
+
+
+// =====================================
+// 15. 停止音乐
+// =====================================
+
+function stopMusic() {
+
+    music.pause();
+
+    music.currentTime = 0;
+
+    musicPlaying = false;
+
+    lastMatchTime = 0;
+}
+
+
+// =====================================
+// 16. 停止识别
+// =====================================
+
+function stopRecognition() {
+
+    recognitionSession++;
+
+    isRunning = false;
+
+    clearTimeout(timer);
+
+    stopCamera();
+
+    music.pause();
+
+    music.currentTime = 0;
+
+    musicPlaying = false;
+
+    lastMatchTime = 0;
+
+    isChecking = false;
+
+    stopBtn.disabled = true;
+
+    cameraListBtn.disabled = false;
+    cameraSelect.disabled = false;
+
+    updateStartButton();
+
+    showStatus("识别程序已停止。");
+
+    distanceInfo.textContent = "等待下一次识别。";
+}
+
+stopBtn.addEventListener("click", stopRecognition);
+
+
+// =====================================
+// 17. 切换摄像头
+// =====================================
+
+cameraSelect.addEventListener("change", async function() {
+
+    updateStartButton();
+
+    if (!isRunning) {
+        return;
+    }
+
+    clearTimeout(timer);
+
+    try {
+
+        showStatus("正在切换摄像头……");
+
+        await startCamera();
+
+        showStatus("摄像头切换成功，继续识别。", "success");
+
+        scheduleNextCheck(0);
+
+    } catch (error) {
+
+        console.error(error);
+
+        stopRecognition();
+
+        showStatus(
+            "切换摄像头失败：" + error.message,
+            "warning"
+        );
+    }
+});
+
+
+// =====================================
+// 18. 页面初始化
+// =====================================
+
+window.addEventListener("load", function() {
+
+    if (
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia
+    ) {
+
+        showStatus(
+            "当前浏览器不支持摄像头调用，请使用 HTTPS 的 Chrome 浏览器。",
+            "warning"
+        );
+
+        return;
+    }
+
+    loadModels();
+});
 
 </script>
 
